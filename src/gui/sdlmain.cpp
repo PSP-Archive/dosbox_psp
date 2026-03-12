@@ -79,6 +79,7 @@ struct private_hwdata {
 #include <pspdisplay.h>
 #include <pspctrl.h>
 #include <pspirkeyb.h>
+#include <pspgu.h>
 #include "p_sprint.h"
 #ifdef PSPME
 #include "me_rpc.h"
@@ -206,17 +207,35 @@ void GFX_Events() {
 	
 	if(state_change && pad.Buttons)
 		goto exit;
-	if(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START | PSP_CTRL_DOWN)) {
+	if(
+		(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START | PSP_CTRL_UP)) ||
+		(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_START | PSP_CTRL_DOWN)) 
+	  ) {
 		state_change = true;
 		do_joy = true;
 		pad.Buttons = 0;
 		pad.Lx = 127;
 		pad.Ly = 127;
+		//clear screen
+		static unsigned int list[8] __attribute__((aligned (16)));
+		sceGuStart(GU_DIRECT,list);
+		sceGuClearColor(0xFF000000);
+	   	sceGuClear(GU_COLOR_BUFFER_BIT);
+	   	sceGuFinish();
 	}
-	if(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT | PSP_CTRL_DOWN)) {
+	if(
+		(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT | PSP_CTRL_UP)) ||
+		(pad.Buttons == (PSP_CTRL_LTRIGGER | PSP_CTRL_RTRIGGER | PSP_CTRL_SELECT | PSP_CTRL_DOWN))
+	  ) {
 		state_change = true;
 		do_keyb = true;
 		pad.Buttons = 0;
+		//clear screen
+		static unsigned int list[8] __attribute__((aligned (16)));
+		sceGuStart(GU_DIRECT,list);
+		sceGuClearColor(0xFF000000);
+	   	sceGuClear(GU_COLOR_BUFFER_BIT);
+	   	sceGuFinish();
 	}
 
 	if(!do_joy && !do_keyb) state_change = false;
@@ -1542,6 +1561,7 @@ void GFX_Events() {
 			break;
 		case SDL_QUIT:
 			throw(0);
+			sceKernelExitGame();
 			break;
 		case SDL_VIDEOEXPOSE:
 			if (sdl.draw.callback) sdl.draw.callback( GFX_CallBackRedraw );
@@ -1594,6 +1614,8 @@ static const char x86_regs[][4] = {
 	"eax","ecx","edx","ebx","esp","ebp","esi","edi","es","cs","ss","ds","fs","gs","eip" };
 	
 static void dump_x86_regs() {
+/*
+
 	int i;
 	pspDebugScreenPrintf("\n");
         for(i = 0; i < 8; i+=4)
@@ -1605,6 +1627,7 @@ static void dump_x86_regs() {
                                 x86_regs[9], Segs.val[1],x86_regs[10], Segs.val[2], x86_regs[11], Segs.val[3]);
 	pspDebugScreenPrintf("%s:%08X %s:%08X %s:%08X\n", x86_regs[12], Segs.val[4], 
                                 x86_regs[13], Segs.val[5], x86_regs[14], cpu_regs.ip.dword[DW_INDEX]);
+*/
 }
 
 static bool in_exception = false;
@@ -1637,7 +1660,7 @@ char *realpath(const char *file_name, char *resolved_name);
 
 __attribute__((constructor)) void install_trap_handler() {
 	SceKernelLMOption option;
-	char path[MAXPATHLEN];
+	char path[255];
 	int args[2], fd, modid;
 
 	memset(&option, 0, sizeof(option));
@@ -1666,7 +1689,7 @@ static void end_game() {
 #ifdef PSPME
 	stop_me();
 #endif		
-	sceKernelVolatileMemUnlock(0);
+	//sceKernelVolatileMemUnlock(0);
 	sceKernelExitGame();
 }
 
@@ -1674,7 +1697,8 @@ extern bool cache_initialized;
 
 static int psp_exit_callback(int arg1, int arg2, void *common) {
 	sceKernelTerminateDeleteThread(main_thid);
-	exit(0);
+	sceKernelExitGame();
+	//exit(0);
 	return 0;
 }
 
@@ -1699,6 +1723,7 @@ static int psp_callback_thread(SceSize args, void *argp) {
 	exit_cbid = sceKernelCreateCallback("Exit Callback", psp_exit_callback, NULL);
 	sceKernelRegisterExitCallback(exit_cbid);
 	sceKernelSleepThreadCB();
+	return 0;
 }
 
 static int psp_setup_callbacks(void) {
@@ -1710,7 +1735,9 @@ static int psp_setup_callbacks(void) {
 	if(thid >= 0) sceKernelStartThread(thid, 0, 0);
 	return thid;
 }
+
 }
+
 #endif
 
 
@@ -1725,8 +1752,8 @@ void GFX_ShowMsg(char const* format,...) {
 	vsprintf(buf,format,msg);
         strcat(buf,"\n");
 	va_end(msg);
-	if(!no_stdout) printf(buf);       
-};
+	if(!no_stdout) printf(buf);
+}
 
 extern "C" int main(int argc, char* argv[]) {
 	try {
@@ -1948,6 +1975,7 @@ extern "C" int main(int argc, char* argv[]) {
 #else
 	sceKernelNotifyCallback(exit_cbid, 0);
 	sceKernelSleepThread();
+	sceKernelExitGame();	
 #endif
 #ifdef USE_SDL
 	SDL_Quit();//Let's hope sdl will quit as well when it catches an exception

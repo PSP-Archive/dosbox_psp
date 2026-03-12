@@ -14,7 +14,9 @@
 
 /* Much from psp SDL */
 
-#define PSP_SLICE_SIZE 32
+#define PSP_SLICE_SIZE 128
+
+ScalerLineHandler_t RENDER_DrawLine;
 
 struct color {
 	Bit8u red;
@@ -53,12 +55,12 @@ static struct {
 	struct color pal[256] __attribute__((aligned (16)));
 	unsigned int list[2][256] __attribute__((aligned (16)));
 	Bit8u *draw_buf;
+	Bit8u *current_buf;
+	Bitu buf_offset;
 } render_int;
 
 extern bool autocycles, show_key_hint;
 extern Bit32s CPU_CyclesMax, CPU_CycleUp, CPU_CycleDown;
-
-ScalerLineHandler_t RENDER_DrawLine;
 
 void RENDER_SetPal(Bit8u entry,Bit8u red,Bit8u green,Bit8u blue) {
 	render_int.pal_change = true;
@@ -89,8 +91,8 @@ static void GuInit() {
 	sceGuClutMode(psm, 0, 255, 0);
 	sceGuDrawBuffer(psm, (void *)0, 512);
 	sceGuClear(GU_COLOR_BUFFER_BIT | GU_DEPTH_BUFFER_BIT);
-	sceGuOffset(2048 - (480 / 2), 2048 - (272 / 2));
-	sceGuViewport(2048, 2048, 480, 272);
+	sceGuOffset(512 - (480 / 2), 512 - (272 / 2));
+	sceGuViewport(512, 512, 480, 272);
 	sceGuScissor(0, 0, 480, 272);
 	sceGuEnable(GU_SCISSOR_TEST);
 	sceGuFrontFace(GU_CW);
@@ -196,8 +198,8 @@ static void GuMakeList(Bit8u * src, unsigned int * list, Bitu x,Bitu y,Bitu dx,B
 			if (vertices[1].x > (dstx + dstdx))
 				vertices[1].x = dstx + dstdx;
 
-			vertices[0].y = dsty;
-			vertices[1].y = vertices[0].y + dstdy;
+			vertices[0].y = 0;
+			vertices[1].y = dstdy;
 		}
 		vertices[0].z = 0;
 		vertices[1].z = 0;
@@ -219,15 +221,17 @@ void RENDER_SetSize(Bitu width,Bitu height,Bitu bpp,float fps, double ratio, boo
 	render_int.dst.size = (height*render_int.dst.pitch);
 	render_int.draw_buf = (Bit8u *)(((Bit32u)sceGeEdramGetAddr()+sceGeEdramGetSize()-(render_int.dst.size*2))&~15);
 	render_int.buffer2 = false;
+	render_int.buf_offset = 0;
+	render_int.current_buf = render_int.draw_buf;
 	render_int.update = false;
 	GuInit();
 	GuMakeList(render_int.draw_buf, render_int.list[0], 0, 0, render_int.src.width, render_int.src.height, 0, render_int.dst.pitch);
 	GuMakeList(&render_int.draw_buf[render_int.dst.size], render_int.list[1], 0, 0, render_int.src.width, render_int.src.height, 0, render_int.dst.pitch);
 }
 
-static void RENDER_CopyLine(Bitu vidstart, Bitu line, VGA_Line_Handler handler) {
+static inline void RENDER_CopyLine(Bitu vidstart, Bitu line, VGA_Line_Handler handler) {
 	if(!render_int.update || (render_int.dst.pos >= render_int.dst.size)) return;
-	handler(vidstart, line, &render_int.draw_buf[render_int.dst.pos + (render_int.buffer2?render_int.dst.size:0)]);
+	handler(vidstart, line, &render_int.current_buf[render_int.dst.pos]);
 	render_int.dst.pos+=render_int.dst.pitch;
 }
 
@@ -273,7 +277,6 @@ void RENDER_Init(Section * sec) {
 	render_int.pal_change = true;
 	render_int.draw_buf = NULL;
 	render_int.update = false;
-	render_int.buffer2 = false;
 	render_int.delay_update = false;
 	render_event = sceKernelCreateEventFlag("render_event", 0, 1, NULL);
 	render_thid = sceKernelCreateThread("render_thread", &RenderThread, 20, 512, PSP_THREAD_ATTR_USER, NULL); 
@@ -307,12 +310,12 @@ bool RENDER_StartUpdate() {
 	if (render_int.delay_update) {
 		if(sceKernelPollEventFlag(render_event, 1, PSP_EVENT_WAITCLEAR, NULL) == 0) {
 			sceKernelWakeupThread(render_thid);
-			render_int.buffer2 = !render_int.buffer2;
 			render_int.delay_update = false;
 		}
 		return false;
 	}
 	render_int.update = true;
+	render_int.current_buf = render_int.draw_buf + render_int.buf_offset;
 	RENDER_DrawLine = RENDER_CopyLine;
 	return true;
 }
@@ -320,6 +323,7 @@ bool RENDER_StartUpdate() {
 void RENDER_EndUpdate() {
 	if (!render_int.update) return;
 	hint_list = (show_key_hint?p_spGetHintList(render_int.src.bpp):NULL);
+
 	vga_list = render_int.list[render_int.buffer2]; 
 	RENDER_DrawLine = RENDER_EmptyLineHandler;
 	if(sceKernelPollEventFlag(render_event, 1, PSP_EVENT_WAITCLEAR, NULL) < 0) 
@@ -327,6 +331,7 @@ void RENDER_EndUpdate() {
 	else {
 		sceKernelWakeupThread(render_thid);
 		render_int.buffer2 = !render_int.buffer2;
+		render_int.buf_offset = render_int.buffer2 ? render_int.dst.size : 0;
 	}
 	render_int.update = false;
 }
